@@ -14,11 +14,7 @@ export default function Production() {
     try {
       const { data, error } = await sb
         .from('orders')
-        .select(`
-          *,
-          customers(name),
-          order_items(*, productions(*), shipments(*))
-        `)
+        .select('*, customers(name), order_items(*, productions(*), shipments(*))')
         .order('created_at', { ascending: false })
       if (error) throw error
       setOrders(data || [])
@@ -34,7 +30,6 @@ export default function Production() {
     (o.customers?.name || '').toLowerCase().includes(search.toLowerCase())
   )
 
-  // Müşteri bazlı grupla
   const grouped = {}
   filtered.forEach(o => {
     const name = o.customers?.name || '—'
@@ -44,6 +39,16 @@ export default function Production() {
 
   function toggleOrder(id) {
     setOpen(p => ({ ...p, [id]: !p[id] }))
+  }
+
+  function calcTotals(items) {
+    let totalOrdered = 0, totalProduced = 0, totalShipped = 0
+    items.forEach(it => {
+      totalOrdered  += Number(it.quantity_m)
+      totalProduced += (it.productions || []).reduce((s, p) => s + Number(p.quantity_m), 0)
+      totalShipped  += (it.shipments  || []).reduce((s, s2) => s + Number(s2.quantity_m), 0)
+    })
+    return { totalOrdered, totalProduced, totalShipped }
   }
 
   return (
@@ -61,8 +66,7 @@ export default function Production() {
             <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="var(--text3)" strokeWidth="2">
               <circle cx="6" cy="6" r="4"/><line x1="9.5" y1="9.5" x2="13" y2="13"/>
             </svg>
-            <input placeholder="Sipariş kodu veya müşteri…"
-              value={search} onChange={e => setSearch(e.target.value)} />
+            <input placeholder="Sipariş kodu veya müşteri…" value={search} onChange={e => setSearch(e.target.value)} />
           </div>
         </div>
 
@@ -73,25 +77,18 @@ export default function Production() {
         ) : (
           Object.entries(grouped).map(([customerName, customerOrders]) => (
             <div key={customerName} style={{ marginBottom: 20 }}>
-              {/* Müşteri başlığı */}
               <div style={{
                 fontSize: 14, fontWeight: 800, color: 'var(--text)',
                 padding: '10px 14px', background: 'var(--surface)',
-                border: '1px solid var(--border)', borderRadius: '10px 10px 0 0',
-                borderBottom: 'none'
+                border: '1px solid var(--border)', borderRadius: '10px 10px 0 0', borderBottom: 'none'
               }}>
                 👤 {customerName}
               </div>
-
-              <div style={{
-                border: '1px solid var(--border)',
-                borderRadius: '0 0 10px 10px',
-                overflow: 'hidden',
-                background: 'var(--surface)'
-              }}>
+              <div style={{ border: '1px solid var(--border)', borderRadius: '0 0 10px 10px', overflow: 'hidden', background: 'var(--surface)' }}>
                 {customerOrders.map((o, idx) => {
                   const isOpen = open[o.id]
                   const items = o.order_items || []
+                  const { totalOrdered, totalProduced, totalShipped } = calcTotals(items)
                   const statusPill = o.status === 'active'
                     ? <span className="pill pill-amber">Aktif</span>
                     : <span className="pill pill-green">Kapalı</span>
@@ -99,41 +96,51 @@ export default function Production() {
                   return (
                     <div key={o.id}>
                       {idx > 0 && <div style={{ borderTop: '2px solid var(--border)' }} />}
-
-                      {/* Sipariş başlığı */}
-                      <div
-                        onClick={() => toggleOrder(o.id)}
-                        style={{
-                          padding: '9px 14px', display: 'flex', alignItems: 'center',
-                          gap: 10, cursor: 'pointer', background: 'var(--surface2)'
-                        }}
-                      >
+                      <div onClick={() => toggleOrder(o.id)} style={{
+                        padding: '9px 14px', display: 'flex', alignItems: 'center',
+                        gap: 10, cursor: 'pointer', background: 'var(--surface2)', flexWrap: 'wrap'
+                      }}>
                         <span className="mono" style={{ fontSize: 13 }}>{o.order_code}</span>
                         {statusPill}
-                        <span style={{ fontSize: 11, color: 'var(--text3)', marginLeft: 'auto' }}>
-                          {items.length} kalem
-                        </span>
+
+                        {/* Toplam metre badge */}
+                        <div style={{
+                          display: 'inline-flex', alignItems: 'center', gap: 10,
+                          fontSize: 11, fontWeight: 600, background: 'var(--surface)',
+                          border: '1px solid var(--border)', borderRadius: 6, padding: '4px 10px'
+                        }}>
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--text3)', display: 'inline-block' }}></span>
+                            Sip: <strong>{fmtNum(totalOrdered, 0)} m</strong>
+                          </span>
+                          <span style={{ color: 'var(--border2)' }}>|</span>
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 4, color: totalProduced >= totalOrdered ? 'var(--green)' : 'var(--amber)' }}>
+                            <span style={{ width: 7, height: 7, borderRadius: '50%', background: totalProduced >= totalOrdered ? '#16A34A' : '#D97706', display: 'inline-block' }}></span>
+                            Ürt: <strong>{fmtNum(totalProduced, 0)} m</strong>
+                          </span>
+                          <span style={{ color: 'var(--border2)' }}>|</span>
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 4, color: 'var(--blue)' }}>
+                            <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#3B82F6', display: 'inline-block' }}></span>
+                            Sevk: <strong>{fmtNum(totalShipped, 0)} m</strong>
+                          </span>
+                        </div>
+
                         <span style={{
-                          fontSize: 11, color: 'var(--text3)',
+                          fontSize: 11, color: 'var(--text3)', marginLeft: 'auto',
                           transform: isOpen ? 'rotate(180deg)' : 'none',
                           transition: 'transform .18s', display: 'inline-block'
                         }}>▼</span>
                       </div>
 
-                      {/* Kalemler */}
                       {isOpen && (
                         <div className="table-wrap">
                           <table>
                             <thead>
                               <tr>
-                                <th>Ürün</th>
-                                <th>Renk / Kod</th>
-                                <th>Sipariş (m)</th>
-                                <th>Fiyat</th>
-                                <th>Üretilen (m)</th>
-                                <th>Üretim Farkı</th>
-                                <th>Sevk (m)</th>
-                                <th>Sevk Farkı</th>
+                                <th>Ürün</th><th>Renk / Kod</th>
+                                <th>Sipariş (m)</th><th>Fiyat</th>
+                                <th>Üretilen (m)</th><th>Üretim Farkı</th>
+                                <th>Sevk (m)</th><th>Sevk Farkı</th>
                               </tr>
                             </thead>
                             <tbody>
@@ -149,18 +156,10 @@ export default function Production() {
                                     <td className="c-muted">{it.color || '—'}</td>
                                     <td className="mono">{fmtNum(ordered, 0)}</td>
                                     <td className="mono">{fmtCur(it.sale_price, it.currency)}</td>
-                                    <td className={`mono ${produced >= ordered ? 'c-green' : 'c-amber'}`}>
-                                      {fmtNum(produced, 0)}
-                                    </td>
-                                    <td className={`mono ${diffProd >= 0 ? 'c-green' : 'c-red'}`}>
-                                      {diffProd >= 0 ? '+' : ''}{fmtNum(diffProd, 0)} m
-                                    </td>
-                                    <td className={`mono ${shipped >= produced ? 'c-green' : 'c-blue'}`}>
-                                      {fmtNum(shipped, 0)}
-                                    </td>
-                                    <td className={`mono ${diffShip >= 0 ? 'c-green' : 'c-blue'}`}>
-                                      {diffShip >= 0 ? '+' : ''}{fmtNum(diffShip, 0)} m
-                                    </td>
+                                    <td className={`mono ${produced >= ordered ? 'c-green' : 'c-amber'}`}>{fmtNum(produced, 0)}</td>
+                                    <td className={`mono ${diffProd >= 0 ? 'c-green' : 'c-red'}`}>{diffProd >= 0 ? '+' : ''}{fmtNum(diffProd, 0)} m</td>
+                                    <td className={`mono ${shipped >= produced ? 'c-green' : 'c-blue'}`}>{fmtNum(shipped, 0)}</td>
+                                    <td className={`mono ${diffShip >= 0 ? 'c-green' : 'c-blue'}`}>{diffShip >= 0 ? '+' : ''}{fmtNum(diffShip, 0)} m</td>
                                   </tr>
                                 )
                               })}
