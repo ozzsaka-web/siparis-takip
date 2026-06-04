@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import Modal from './Modal'
-import { addProduction, deleteProduction } from '../services/productions'
-import { addShipment, deleteShipment } from '../services/shipments'
+import { addProduction, updateProduction, deleteProduction } from '../services/productions'
+import { addShipment, updateShipment, deleteShipment } from '../services/shipments'
 import { fmtNum } from '../utils/format'
 import { toast } from '../App'
 
@@ -11,47 +11,34 @@ function EntryRow({ num, entry, onChange, onDelete, color }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
       <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text3)', minWidth: 20 }}>{num}.</span>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px 110px 130px', gap: 4, flex: 1 }}>
-        <input
-          className="input input-sm"
-          type="number" placeholder="Metre" min="0" step="0.01"
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px 80px 90px', gap: 4, flex: 1 }}>
+        <input className="input input-sm" type="number" placeholder="Metre" min="0" step="0.01"
           value={entry.quantity_m}
           onChange={e => onChange({ ...entry, quantity_m: e.target.value })}
-          style={{ background: color === 'green' ? 'var(--green-bg)' : 'var(--blue-bg)', textAlign: 'center' }}
-        />
-        <input
-          className="input input-sm"
-          type="number" placeholder="Fiyat" min="0" step="0.0001"
+          style={{ background: color === 'green' ? 'var(--green-bg)' : 'var(--blue-bg)', textAlign: 'center' }} />
+        <input className="input input-sm" type="number" placeholder="Fiyat" min="0" step="0.0001"
           value={entry.price}
           onChange={e => onChange({ ...entry, price: e.target.value })}
-          style={{ background: color === 'green' ? 'var(--green-bg)' : 'var(--blue-bg)', textAlign: 'center' }}
-        />
-        <input
-          className="input input-sm"
-          type="number" placeholder="Kur" min="0" step="0.0001"
+          style={{ background: color === 'green' ? 'var(--green-bg)' : 'var(--blue-bg)', textAlign: 'center' }} />
+        <input className="input input-sm" type="number" placeholder="Kur" min="0" step="0.0001"
           value={entry.exchange_rate}
           onChange={e => onChange({ ...entry, exchange_rate: e.target.value })}
-          style={{ background: color === 'green' ? 'var(--green-bg)' : 'var(--blue-bg)', textAlign: 'center' }}
-        />
-        <input
-          className="input input-sm"
-          type="date"
+          style={{ background: color === 'green' ? 'var(--green-bg)' : 'var(--blue-bg)', textAlign: 'center' }} />
+        <input className="input input-sm" type="date"
           value={entry.date}
           onChange={e => onChange({ ...entry, date: e.target.value })}
-          style={{ background: color === 'green' ? 'var(--green-bg)' : 'var(--blue-bg)' }}
-        />
+          style={{ background: color === 'green' ? 'var(--green-bg)' : 'var(--blue-bg)' }} />
       </div>
       <button onClick={onDelete} style={{
         background: 'none', border: 'none', cursor: 'pointer',
-        color: 'var(--text3)', fontSize: 16, padding: '2px 4px',
-        borderRadius: 4, lineHeight: 1
+        color: 'var(--text3)', fontSize: 16, padding: '2px 4px', borderRadius: 4, lineHeight: 1
       }}>×</button>
     </div>
   )
 }
 
 function newEntry() {
-  return { id: null, quantity_m: '', price: '', exchange_rate: '', date: today(), currency: 'EUR', saved: false }
+  return { id: null, quantity_m: '', price: '', exchange_rate: '', date: today(), currency: 'EUR', isNew: true }
 }
 
 export default function ProductionModal({ item, orderCode, onClose, onSaved }) {
@@ -59,18 +46,18 @@ export default function ProductionModal({ item, orderCode, onClose, onSaved }) {
     (item.productions || []).map(p => ({
       id: p.id, quantity_m: p.quantity_m, price: p.unit_cost,
       exchange_rate: p.exchange_rate, date: p.production_date,
-      currency: p.currency, saved: true
+      currency: p.currency, isNew: false
     }))
   )
   const [shipments, setShipments] = useState(
     (item.shipments || []).map(s => ({
       id: s.id, quantity_m: s.quantity_m, price: s.sale_price,
       exchange_rate: s.exchange_rate, date: s.shipped_at,
-      currency: s.currency, saved: true
+      currency: s.currency, isNew: false
     }))
   )
-  const [prodCur, setProdCur] = useState('EUR')
-  const [shipCur, setShipCur] = useState('EUR')
+  const [prodCur, setProdCur] = useState(item.productions?.[0]?.currency || 'EUR')
+  const [shipCur, setShipCur] = useState(item.shipments?.[0]?.currency || 'EUR')
   const [saving, setSaving] = useState(false)
 
   const totalProd = productions.reduce((s, p) => s + (Number(p.quantity_m) || 0), 0)
@@ -79,27 +66,49 @@ export default function ProductionModal({ item, orderCode, onClose, onSaved }) {
   async function handleSave() {
     setSaving(true)
     try {
-      // Yeni üretimler
-      for (const p of productions.filter(p => !p.saved && p.quantity_m)) {
-        await addProduction({
-          order_item_id: item.id,
-          quantity_m: Number(p.quantity_m),
-          unit_cost: Number(p.price),
-          currency: prodCur,
-          exchange_rate: Number(p.exchange_rate) || 1,
-          production_date: p.date,
-        })
+      // Üretimler
+      for (const p of productions) {
+        if (!p.quantity_m) continue
+        if (p.isNew) {
+          await addProduction({
+            order_item_id: item.id,
+            quantity_m: Number(p.quantity_m),
+            unit_cost: Number(p.price),
+            currency: prodCur,
+            exchange_rate: Number(p.exchange_rate) || 1,
+            production_date: p.date,
+          })
+        } else {
+          await updateProduction(p.id, {
+            quantity_m: Number(p.quantity_m),
+            unit_cost: Number(p.price),
+            currency: prodCur,
+            exchange_rate: Number(p.exchange_rate) || 1,
+            production_date: p.date,
+          })
+        }
       }
-      // Yeni sevkler
-      for (const s of shipments.filter(s => !s.saved && s.quantity_m)) {
-        await addShipment({
-          order_item_id: item.id,
-          quantity_m: Number(s.quantity_m),
-          sale_price: Number(s.price),
-          currency: shipCur,
-          exchange_rate: Number(s.exchange_rate) || 1,
-          shipped_at: s.date,
-        })
+      // Sevkler
+      for (const s of shipments) {
+        if (!s.quantity_m) continue
+        if (s.isNew) {
+          await addShipment({
+            order_item_id: item.id,
+            quantity_m: Number(s.quantity_m),
+            sale_price: Number(s.price),
+            currency: shipCur,
+            exchange_rate: Number(s.exchange_rate) || 1,
+            shipped_at: s.date,
+          })
+        } else {
+          await updateShipment(s.id, {
+            quantity_m: Number(s.quantity_m),
+            sale_price: Number(s.price),
+            currency: shipCur,
+            exchange_rate: Number(s.exchange_rate) || 1,
+            shipped_at: s.date,
+          })
+        }
       }
       toast('Kaydedildi', 'success')
       onSaved()
@@ -131,8 +140,7 @@ export default function ProductionModal({ item, orderCode, onClose, onSaved }) {
   const colTitle = (label, color, cur, setCur) => (
     <div style={{
       display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-      marginBottom: 12, paddingBottom: 8,
-      borderBottom: `2px solid var(--${color})`
+      marginBottom: 12, paddingBottom: 8, borderBottom: `2px solid var(--${color})`
     }}>
       <span style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '.5px', color: `var(--${color})` }}>
         {label}
@@ -146,7 +154,8 @@ export default function ProductionModal({ item, orderCode, onClose, onSaved }) {
 
   const subHeader = (
     <div style={{ display: 'grid', gridTemplateColumns: '20px 1fr 80px 80px 90px 24px', gap: 4, marginBottom: 6 }}>
-      <span /><span style={{ fontSize: 10, fontWeight: 700, color: 'var(--text3)', textAlign: 'center' }}>Metre</span>
+      <span />
+      <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--text3)', textAlign: 'center' }}>Metre</span>
       <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--text3)', textAlign: 'center' }}>Fiyat</span>
       <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--text3)', textAlign: 'center' }}>Kur</span>
       <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--text3)', textAlign: 'center' }}>Tarih</span>
@@ -159,7 +168,7 @@ export default function ProductionModal({ item, orderCode, onClose, onSaved }) {
       title={`${orderCode} — ${item.product_code}`}
       subtitle={`${item.color || ''} · Sipariş: ${fmtNum(item.quantity_m, 0)} m`}
       onClose={onClose}
-      width={1100}
+      width={900}
       footer={
         <>
           <button className="btn" onClick={onClose}>Kapat</button>
