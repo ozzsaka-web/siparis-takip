@@ -1,7 +1,31 @@
 import { useState, useEffect, useCallback } from 'react'
 import { sb } from '../lib/supabase'
 import { fmtNum, fmtCur } from '../utils/format'
+import { effectiveSale, effectiveCost, orderedM, producedM, shippedM } from '../utils/calc'
+import { exportProductionExcel } from '../utils/exportExcel'
 import { toast } from '../App'
+
+function PriceCell({ eff }) {
+  if (!eff.hasData) return <span className="c-muted">—</span>
+  const isOrderPrice = eff.source === 'siparis'
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+      <span className="mono" style={{ color: isOrderPrice ? 'var(--text3)' : 'var(--text)' }}>
+        {fmtCur(eff.price, eff.currency)}
+      </span>
+      {isOrderPrice && (
+        <span style={{ fontSize: 9, color: 'var(--text3)', fontWeight: 700 }} title="Henüz sevk yok — sipariş fiyatı gösteriliyor">
+          SİP
+        </span>
+      )}
+      {eff.mixed && (
+        <span style={{ fontSize: 9, color: 'var(--amber)', fontWeight: 700 }} title="Sevkler farklı fiyatlardan — ağırlıklı ortalama">
+          ORT
+        </span>
+      )}
+    </span>
+  )
+}
 
 export default function Production() {
   const [orders, setOrders] = useState([])
@@ -41,12 +65,21 @@ export default function Production() {
     setOpen(p => ({ ...p, [id]: !p[id] }))
   }
 
+  function handleExcel() {
+    try {
+      const n = exportProductionExcel(orders)
+      toast(`${n} satır Excel'e aktarıldı`, 'success')
+    } catch (e) {
+      toast(e.message, 'error')
+    }
+  }
+
   function calcTotals(items) {
     let totalOrdered = 0, totalProduced = 0, totalShipped = 0
     items.forEach(it => {
-      totalOrdered  += Number(it.quantity_m)
-      totalProduced += (it.productions || []).reduce((s, p) => s + Number(p.quantity_m), 0)
-      totalShipped  += (it.shipments  || []).reduce((s, s2) => s + Number(s2.quantity_m), 0)
+      totalOrdered  += orderedM(it)
+      totalProduced += producedM(it)
+      totalShipped  += shippedM(it)
     })
     return { totalOrdered, totalProduced, totalShipped }
   }
@@ -58,6 +91,9 @@ export default function Production() {
           <div className="topbar-title">Üretim / Sevk</div>
           <div className="topbar-sub">Tüm siparişler — bilgi ekranı</div>
         </div>
+        <button className="btn btn-primary" onClick={handleExcel} disabled={loading || orders.length === 0}>
+          📊 Excel Raporu
+        </button>
       </div>
 
       <div className="page-content">
@@ -103,7 +139,6 @@ export default function Production() {
                         <span className="mono" style={{ fontSize: 13 }}>{o.order_code}</span>
                         {statusPill}
 
-                        {/* Toplam metre badge */}
                         <div style={{
                           display: 'inline-flex', alignItems: 'center', gap: 10,
                           fontSize: 11, fontWeight: 600, background: 'var(--surface)',
@@ -138,24 +173,27 @@ export default function Production() {
                             <thead>
                               <tr>
                                 <th>Ürün</th><th>Renk / Kod</th>
-                                <th>Sipariş (m)</th><th>Fiyat</th>
+                                <th>Sipariş (m)</th><th>Alış Fiyatı</th><th>Satış Fiyatı</th>
                                 <th>Üretilen (m)</th><th>Üretim Farkı</th>
                                 <th>Sevk (m)</th><th>Sevk Farkı</th>
                               </tr>
                             </thead>
                             <tbody>
                               {items.map(it => {
-                                const ordered  = Number(it.quantity_m)
-                                const produced = (it.productions || []).reduce((s, p) => s + Number(p.quantity_m), 0)
-                                const shipped  = (it.shipments  || []).reduce((s, s2) => s + Number(s2.quantity_m), 0)
+                                const ordered  = orderedM(it)
+                                const produced = producedM(it)
+                                const shipped  = shippedM(it)
                                 const diffProd = produced - ordered
                                 const diffShip = produced - shipped
+                                const sale = effectiveSale(it)
+                                const cost = effectiveCost(it)
                                 return (
                                   <tr key={it.id}>
                                     <td className="mono">{it.product_code}</td>
                                     <td className="c-muted">{it.color || '—'}</td>
                                     <td className="mono">{fmtNum(ordered, 0)}</td>
-                                    <td className="mono">{fmtCur(it.sale_price, it.currency)}</td>
+                                    <td><PriceCell eff={cost} /></td>
+                                    <td><PriceCell eff={sale} /></td>
                                     <td className={`mono ${produced >= ordered ? 'c-green' : 'c-amber'}`}>{fmtNum(produced, 0)}</td>
                                     <td className={`mono ${diffProd >= 0 ? 'c-green' : 'c-red'}`}>{diffProd >= 0 ? '+' : ''}{fmtNum(diffProd, 0)} m</td>
                                     <td className={`mono ${shipped >= produced ? 'c-green' : 'c-blue'}`}>{fmtNum(shipped, 0)}</td>

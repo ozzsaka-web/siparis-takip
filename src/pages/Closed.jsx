@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { getClosedOrders, reopenOrder } from '../services/orders'
 import { fmtNum, fmtCur, fmtDate } from '../utils/format'
+import { effectiveSale, effectiveCost, orderedM, producedM, shippedM, pendingM } from '../utils/calc'
 import { toast } from '../App'
 
 function groupByMonth(orders) {
@@ -15,6 +16,20 @@ function groupByMonth(orders) {
   return Object.values(groups).sort((a, b) => b.key.localeCompare(a.key))
 }
 
+function PriceCell({ eff }) {
+  if (!eff.hasData) return <span className="c-muted">—</span>
+  const isOrderPrice = eff.source === 'siparis'
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+      <span className="mono" style={{ color: isOrderPrice ? 'var(--text3)' : 'var(--text)' }}>
+        {fmtCur(eff.price, eff.currency)}
+      </span>
+      {isOrderPrice && <span style={{ fontSize: 9, color: 'var(--text3)', fontWeight: 700 }} title="Sevk yok — sipariş fiyatı">SİP</span>}
+      {eff.mixed && <span style={{ fontSize: 9, color: 'var(--amber)', fontWeight: 700 }} title="Farklı fiyatlı sevkler — ağırlıklı ortalama">ORT</span>}
+    </span>
+  )
+}
+
 export default function Closed() {
   const [orders, setOrders] = useState([])
   const [loading, setLoading] = useState(true)
@@ -26,12 +41,9 @@ export default function Closed() {
     try {
       const data = await getClosedOrders()
       setOrders(data)
-      // İlk ayı otomatik aç
       if (data.length > 0) {
         const groups = groupByMonth(data)
-        if (groups.length > 0) {
-          setOpenMonths({ [groups[0].key]: true })
-        }
+        if (groups.length > 0) setOpenMonths({ [groups[0].key]: true })
       }
     } catch (e) { toast(e.message, 'error') }
     setLoading(false)
@@ -48,13 +60,8 @@ export default function Closed() {
     } catch (e) { toast(e.message, 'error') }
   }
 
-  function toggleMonth(key) {
-    setOpenMonths(p => ({ ...p, [key]: !p[key] }))
-  }
-
-  function toggleOrder(id) {
-    setOpenOrders(p => ({ ...p, [id]: !p[id] }))
-  }
+  function toggleMonth(key) { setOpenMonths(p => ({ ...p, [key]: !p[key] })) }
+  function toggleOrder(id) { setOpenOrders(p => ({ ...p, [id]: !p[id] })) }
 
   const groups = groupByMonth(orders)
 
@@ -75,7 +82,6 @@ export default function Closed() {
         ) : (
           groups.map(group => (
             <div key={group.key} style={{ marginBottom: 8 }}>
-              {/* Ay klasörü */}
               <div onClick={() => toggleMonth(group.key)} style={{
                 display: 'flex', alignItems: 'center', gap: 10,
                 padding: '10px 16px',
@@ -97,7 +103,6 @@ export default function Closed() {
                 }}>▼</span>
               </div>
 
-              {/* Ay içindeki siparişler */}
               {openMonths[group.key] && (
                 <div style={{ border: '1px solid var(--border)', borderTop: 'none', borderRadius: '0 0 10px 10px', overflow: 'hidden' }}>
                   {group.orders.map(order => {
@@ -142,27 +147,34 @@ export default function Closed() {
                                     <th>Ürün</th>
                                     <th>Renk / Kod</th>
                                     <th>Sipariş (m)</th>
-                                    <th>Fiyat</th>
+                                    <th>Alış Fiyatı</th>
+                                    <th>Satış Fiyatı</th>
                                     <th>Üretilen (m)</th>
                                     <th>Sevk (m)</th>
+                                    <th>Eksik (m)</th>
                                   </tr>
                                 </thead>
                                 <tbody>
                                   {items.map(it => {
-                                    const ordered = Number(it.quantity_m)
-                                    const produced = (it.productions || []).reduce((s, p) => s + Number(p.quantity_m), 0)
-                                    const shipped = (it.shipments || []).reduce((s, s2) => s + Number(s2.quantity_m), 0)
+                                    const ordered  = orderedM(it)
+                                    const produced = producedM(it)
+                                    const shipped  = shippedM(it)
+                                    const pending  = pendingM(it)
                                     return (
                                       <tr key={it.id}>
                                         <td className="mono">{it.product_code}</td>
                                         <td className="c-muted">{it.color || '—'}</td>
                                         <td className="mono">{fmtNum(ordered, 0)}</td>
-                                        <td className="mono">{fmtCur(it.sale_price, it.currency)}</td>
+                                        <td><PriceCell eff={effectiveCost(it)} /></td>
+                                        <td><PriceCell eff={effectiveSale(it)} /></td>
                                         <td className={`mono ${produced >= ordered ? 'c-green' : 'c-amber'}`}>
                                           {fmtNum(produced, 0)} {produced >= ordered ? '✓' : ''}
                                         </td>
                                         <td className={`mono ${shipped >= ordered ? 'c-green' : 'c-blue'}`}>
                                           {fmtNum(shipped, 0)} {shipped >= ordered ? '✓' : ''}
+                                        </td>
+                                        <td className={`mono ${pending === 0 ? 'c-muted' : 'c-red'}`}>
+                                          {pending === 0 ? '—' : fmtNum(pending, 0)}
                                         </td>
                                       </tr>
                                     )

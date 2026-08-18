@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { sb } from '../lib/supabase'
 import { fmtNum } from '../utils/format'
+import { orderProfit, PROFIT_SHARE_RATE } from '../utils/calc'
 import { toast } from '../App'
 import Modal from '../components/Modal'
 
@@ -8,14 +9,7 @@ const today = () => new Date().toISOString().split('T')[0]
 
 function printKarRaporu(orders, expenses, withdrawals) {
   const profitRows = orders.map(o => {
-    const items = o.order_items || []
-    let revTL = 0, costTL = 0
-    items.forEach(it => {
-      ;(it.shipments || []).forEach(s => { revTL += Number(s.quantity_m) * Number(s.sale_price) * Number(s.exchange_rate) })
-      ;(it.productions || []).forEach(p => { costTL += Number(p.quantity_m) * Number(p.unit_cost) * Number(p.exchange_rate) })
-    })
-    const gross = revTL - costTL
-    const share = gross / 2
+    const { revTL, costTL, gross, share } = orderProfit(o)
     if (revTL === 0 && costTL === 0) return null
     return { o, revTL, costTL, gross, share }
   }).filter(Boolean)
@@ -103,7 +97,7 @@ function printKarRaporu(orders, expenses, withdrawals) {
         <th style="width:28mm" class="tr">Satış (TL)</th>
         <th style="width:28mm" class="tr">Maliyet (TL)</th>
         <th style="width:26mm" class="tr">Brüt Kar</th>
-        <th style="width:26mm" class="tr">Payım (%50)</th>
+        <th style="width:26mm" class="tr">Payım (%${Math.round(PROFIT_SHARE_RATE * 100)})</th>
       </tr></thead>
       <tbody>
         ${sipRows}
@@ -197,14 +191,7 @@ export default function Profit() {
 
   let myShareTL = 0
   const profitRows = orders.map(o => {
-    const items = o.order_items || []
-    let revTL = 0, costTL = 0
-    items.forEach(it => {
-      ;(it.shipments || []).forEach(s => { revTL += Number(s.quantity_m) * Number(s.sale_price) * Number(s.exchange_rate) })
-      ;(it.productions || []).forEach(p => { costTL += Number(p.quantity_m) * Number(p.unit_cost) * Number(p.exchange_rate) })
-    })
-    const gross = revTL - costTL
-    const share = gross / 2
+    const { revTL, costTL, gross, share } = orderProfit(o)
     myShareTL += share
     if (revTL === 0 && costTL === 0) return null
     return { o, revTL, costTL, gross, share }

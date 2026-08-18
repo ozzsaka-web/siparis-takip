@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import { sb } from '../lib/supabase'
 import { getCustomersWithBalance, addCollection, deleteCustomer } from '../services/customers'
-import { fmtNum, fmtDate } from '../utils/format'
+import { fmtNum, fmtCur, fmtDate } from '../utils/format'
+import { effectiveSale, orderedM, shippedM, itemRevenueTL } from '../utils/calc'
 import { toast } from '../App'
 import Modal from '../components/Modal'
 
@@ -34,16 +35,16 @@ function CustomerDetailModal({ customer, onClose, onSaved }) {
   }, [customer.id])
 
   function calcOrderTotals(order) {
-    let totalM = 0, shippedM = 0, revenueTL = 0, lastShipDate = null
+    let totalM = 0, shipped = 0, revenueTL = 0, lastShipDate = null
     ;(order.order_items || []).forEach(it => {
-      totalM += Number(it.quantity_m)
+      totalM += orderedM(it)
+      shipped += shippedM(it)
+      revenueTL += itemRevenueTL(it)
       ;(it.shipments || []).forEach(s => {
-        shippedM += Number(s.quantity_m)
-        revenueTL += Number(s.quantity_m) * Number(s.sale_price) * Number(s.exchange_rate)
         if (!lastShipDate || s.shipped_at > lastShipDate) lastShipDate = s.shipped_at
       })
     })
-    return { totalM, shippedM, revenueTL, lastShipDate }
+    return { totalM, shippedM: shipped, revenueTL, lastShipDate }
   }
 
   const totalSalesTL = orders.reduce((s, o) => s + calcOrderTotals(o).revenueTL, 0)
@@ -91,7 +92,7 @@ function CustomerDetailModal({ customer, onClose, onSaved }) {
             {orders.length === 0 ? (
               <div style={{ textAlign: 'center', padding: 16, color: 'var(--text3)' }}>Sipariş yok</div>
             ) : orders.map(o => {
-              const { totalM, shippedM, revenueTL, lastShipDate } = calcOrderTotals(o)
+              const { shippedM: shippedTotal, totalM, revenueTL, lastShipDate } = calcOrderTotals(o)
               const isOpen = openOrders[o.id]
               return (
                 <div key={o.id} style={{ border: '1px solid var(--border)', borderRadius: 8, marginBottom: 6, overflow: 'hidden' }}>
@@ -105,8 +106,8 @@ function CustomerDetailModal({ customer, onClose, onSaved }) {
                     </span>
                     <span style={{ marginLeft: 'auto', display: 'flex', gap: 16, fontSize: 12, fontWeight: 600 }}>
                       <span>Sip: <strong>{fmtNum(totalM, 0)} m</strong></span>
-                      <span className={shippedM >= totalM ? 'c-green' : 'c-blue'}>
-                        Sevk: <strong>{fmtNum(shippedM, 0)} m</strong> {shippedM >= totalM ? '✓' : ''}
+                      <span className={shippedTotal >= totalM ? 'c-green' : 'c-blue'}>
+                        Sevk: <strong>{fmtNum(shippedTotal, 0)} m</strong> {shippedTotal >= totalM ? '✓' : ''}
                       </span>
                       <span>₺{fmtNum(revenueTL)}</span>
                     </span>
@@ -132,8 +133,9 @@ function CustomerDetailModal({ customer, onClose, onSaved }) {
                         </thead>
                         <tbody>
                           {(o.order_items || []).map(it => {
-                            const itShipped = (it.shipments || []).reduce((s, sh) => s + Number(sh.quantity_m), 0)
-                            const itRevenue = (it.shipments || []).reduce((s, sh) => s + Number(sh.quantity_m) * Number(sh.sale_price) * Number(sh.exchange_rate), 0)
+                            const itShipped = shippedM(it)
+                            const itRevenue = itemRevenueTL(it)
+                            const sale = effectiveSale(it)
                             return (
                               <tr key={it.id}>
                                 <td className="mono">{it.product_code}</td>
@@ -142,7 +144,17 @@ function CustomerDetailModal({ customer, onClose, onSaved }) {
                                 <td className={`mono ${itShipped >= Number(it.quantity_m) ? 'c-green' : 'c-blue'}`}>
                                   {fmtNum(itShipped, 0)} m {itShipped >= Number(it.quantity_m) ? '✓' : ''}
                                 </td>
-                                <td className="mono">{it.sale_price} {it.currency}</td>
+                                <td>
+                                  <span className="mono" style={{ color: sale.source === 'siparis' ? 'var(--text3)' : 'var(--text)' }}>
+                                    {sale.hasData ? fmtCur(sale.price, sale.currency) : '—'}
+                                  </span>
+                                  {sale.source === 'siparis' && sale.hasData && (
+                                    <span style={{ fontSize: 9, color: 'var(--text3)', fontWeight: 700, marginLeft: 4 }} title="Sevk yok — sipariş fiyatı">SİP</span>
+                                  )}
+                                  {sale.mixed && (
+                                    <span style={{ fontSize: 9, color: 'var(--amber)', fontWeight: 700, marginLeft: 4 }} title="Farklı fiyatlı sevkler — ağırlıklı ortalama">ORT</span>
+                                  )}
+                                </td>
                                 <td className="mono">₺{fmtNum(itRevenue)}</td>
                               </tr>
                             )

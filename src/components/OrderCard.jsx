@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { fmtNum, fmtCur, fmtDate } from '../utils/format'
+import { effectiveSale, effectiveCost, orderedM, producedM, shippedM } from '../utils/calc'
 import { deleteOrder, closeOrder, deleteOrderItem } from '../services/orders'
 import { toast } from '../App'
 import ProductionModal from './ProductionModal'
@@ -183,6 +184,20 @@ function printUretim(order) {
   win.document.close()
 }
 
+function PriceCell({ eff }) {
+  if (!eff.hasData) return <span className="c-muted">—</span>
+  const isOrderPrice = eff.source === 'siparis'
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+      <span className="mono" style={{ color: isOrderPrice ? 'var(--text3)' : 'var(--text)' }}>
+        {fmtCur(eff.price, eff.currency)}
+      </span>
+      {isOrderPrice && <span style={{ fontSize: 9, color: 'var(--text3)', fontWeight: 700 }} title="Sevk yok — sipariş fiyatı">SİP</span>}
+      {eff.mixed && <span style={{ fontSize: 9, color: 'var(--amber)', fontWeight: 700 }} title="Farklı fiyatlı sevkler — ağırlıklı ortalama">ORT</span>}
+    </span>
+  )
+}
+
 export default function OrderCard({ order, onRefresh }) {
   const [open, setOpen] = useState(false)
   const [modalItem, setModalItem] = useState(null)
@@ -206,10 +221,7 @@ export default function OrderCard({ order, onRefresh }) {
     catch (e) { toast(e.message, 'error') }
   }
 
-  const allProduced = items.every(it => {
-    const prod = (it.productions || []).reduce((s, p) => s + Number(p.quantity_m), 0)
-    return prod >= Number(it.quantity_m)
-  })
+  const allProduced = items.every(it => producedM(it) >= orderedM(it))
   const statusClass = allProduced ? 'card-green' : 'card-amber'
   const statusPill = allProduced
     ? <span className="pill pill-green">Sevke Hazır</span>
@@ -242,22 +254,24 @@ export default function OrderCard({ order, onRefresh }) {
                 <thead>
                   <tr>
                     <th>Ürün</th><th>Renk / Kod</th>
-                    <th>Sipariş (m)</th><th>Fiyat</th><th>Döviz</th>
+                    <th>Sipariş (m)</th><th>Alış Fiyatı</th><th>Satış Fiyatı</th>
                     <th>Üretim (m)</th><th>Sevk (m)</th><th>İşlem</th>
                   </tr>
                 </thead>
                 <tbody>
                   {items.map(it => {
-                    const produced = (it.productions || []).reduce((s, p) => s + Number(p.quantity_m), 0)
-                    const shipped = (it.shipments || []).reduce((s, s2) => s + Number(s2.quantity_m), 0)
-                    const ordered = Number(it.quantity_m)
+                    const produced = producedM(it)
+                    const shipped = shippedM(it)
+                    const ordered = orderedM(it)
+                    const sale = effectiveSale(it)
+                    const cost = effectiveCost(it)
                     return (
                       <tr key={it.id}>
                         <td className="mono">{it.product_code}</td>
                         <td className="c-muted">{it.color || '—'}</td>
                         <td className="mono">{fmtNum(ordered, 0)}</td>
-                        <td className="mono">{fmtCur(it.sale_price, it.currency)}</td>
-                        <td className="c-muted">{it.currency}</td>
+                        <td><PriceCell eff={cost} /></td>
+                        <td><PriceCell eff={sale} /></td>
                         <td className={`mono ${produced >= ordered ? 'c-green' : 'c-amber'}`}>
                           {fmtNum(produced, 0)} {produced >= ordered ? '✓' : ''}
                         </td>
