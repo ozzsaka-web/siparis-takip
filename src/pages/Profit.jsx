@@ -147,7 +147,7 @@ function printKarRaporu(orders, expenses, withdrawals) {
     <hr class="single">
 
     <div class="garib">
-      <span class="garib-label">Garibanın Payı =</span>
+      <span class="garib-label">BÖLÜNMÜŞ PAY =</span>
       <span class="garib-val">${fmtNum(balance)} TL</span>
     </div>
 
@@ -170,6 +170,7 @@ export default function Profit() {
   const [loading, setLoading] = useState(true)
   const [showExpense, setShowExpense] = useState(false)
   const [showWithdrawal, setShowWithdrawal] = useState(false)
+  const [showOrders, setShowOrders] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -247,8 +248,20 @@ export default function Profit() {
             </div>
 
             <div className="card" style={{ marginBottom: 16 }}>
-              <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', fontWeight: 700 }}>Sipariş Bazlı Kar</div>
-              <div className="table-wrap">
+              <div onClick={() => setShowOrders(o => !o)} style={{
+                padding: '12px 16px', fontWeight: 700, cursor: 'pointer',
+                display: 'flex', alignItems: 'center', gap: 10,
+                borderBottom: showOrders ? '1px solid var(--border)' : 'none'
+              }}>
+                <span>Sipariş Bazlı Kar</span>
+                <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text3)' }}>{profitRows.length} sipariş</span>
+                <span style={{
+                  marginLeft: 'auto', fontSize: 11, color: 'var(--text3)',
+                  transform: showOrders ? 'rotate(180deg)' : 'none',
+                  transition: 'transform .18s', display: 'inline-block'
+                }}>▼</span>
+              </div>
+              {showOrders && <div className="table-wrap">
                 <table>
                   <thead><tr><th>Sipariş</th><th>Müşteri</th><th>Durum</th><th>Satış (TL)</th><th>Maliyet (TL)</th><th>Brüt Kar</th><th>Payım</th></tr></thead>
                   <tbody>
@@ -267,7 +280,7 @@ export default function Profit() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </div>}
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
