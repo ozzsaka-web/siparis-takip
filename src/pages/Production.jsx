@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback } from 'react'
 import { sb } from '../lib/supabase'
-import { fmtNum, fmtCur } from '../utils/format'
-import { effectiveSale, effectiveCost, orderedM, producedM, shippedM } from '../utils/calc'
+import * as XLSX from 'xlsx'
+import { fmtNum, fmtCur, fmtDate } from '../utils/format'
+import Modal from '../components/Modal'
+import { effectiveSale, effectiveCost, orderedM, producedM, shippedM, orderProfit } from '../utils/calc'
 import { exportProductionExcel } from '../utils/exportExcel'
 import { toast } from '../App'
 
@@ -27,11 +29,154 @@ function PriceCell({ eff }) {
   )
 }
 
+const ymd = d =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+function periodPreset(kind) {
+  const n = new Date()
+  const y = n.getFullYear(), m = n.getMonth()
+  if (kind === 'month')     return { from: ymd(new Date(y, m, 1)),     to: ymd(new Date(y, m + 1, 0)) }
+  if (kind === 'lastmonth') return { from: ymd(new Date(y, m - 1, 1)), to: ymd(new Date(y, m, 0)) }
+  if (kind === 'year')      return { from: ymd(new Date(y, 0, 1)),     to: ymd(new Date(y, 11, 31)) }
+  return { from: '', to: '' }
+}
+
+function buildSummary(orders, from, to) {
+  const rows = []
+  orders.forEach(o => {
+    const d = String(o.order_date || o.created_at || '').slice(0, 10)
+    if (from && d < from) return
+    if (to && d > to) return
+    const items = o.order_items || []
+    const { revTL, gross } = orderProfit(o)
+    rows.push({
+      id: o.id,
+      customer: o.customers?.name || '—',
+      code: o.order_code || '',
+      date: d,
+      ordered: items.reduce((s, it) => s + orderedM(it), 0),
+      shipped: items.reduce((s, it) => s + shippedM(it), 0),
+      revTL,
+      profitTL: gross,
+    })
+  })
+  rows.sort((a, b) => a.date.localeCompare(b.date) || a.code.localeCompare(b.code, 'tr'))
+  const totals = rows.reduce((t, r) => ({
+    ordered: t.ordered + r.ordered,
+    shipped: t.shipped + r.shipped,
+    revTL: t.revTL + r.revTL,
+    profitTL: t.profitTL + r.profitTL,
+  }), { ordered: 0, shipped: 0, revTL: 0, profitTL: 0 })
+  return { rows, totals }
+}
+
+function SummaryModal({ orders, onClose }) {
+  const init = periodPreset('month')
+  const [kind, setKind] = useState('month')
+  const [from, setFrom] = useState(init.from)
+  const [to, setTo] = useState(init.to)
+
+  const { rows, totals } = buildSummary(orders, from, to)
+
+  function pick(k) {
+    const p = periodPreset(k)
+    setKind(k); setFrom(p.from); setTo(p.to)
+  }
+
+  function handleExcel() {
+    if (rows.length === 0) { toast('Bu dönemde kayıt yok', 'error'); return }
+    const head = ['Müşteri', 'Sipariş', 'Sipariş Tarihi', 'Sipariş Miktarı (m)', 'Sevk Miktarı (m)', 'Tutar (TL)', 'Kar (TL)']
+    const body = rows.map(r => [
+      r.customer, r.code, r.date.split('-').reverse().join('.'),
+      r.ordered, r.shipped, r.revTL, r.profitTL,
+    ])
+    const foot = ['TOPLAM', '', '', totals.ordered, totals.shipped, totals.revTL, totals.profitTL]
+    const ws = XLSX.utils.aoa_to_sheet([head, ...body, foot])
+    ws['!cols'] = [{ wch: 28 }, { wch: 16 }, { wch: 14 }, { wch: 18 }, { wch: 16 }, { wch: 16 }, { wch: 16 }]
+    const last = body.length + 1
+    for (let r = 1; r <= last; r++) {
+      ;[3, 4].forEach(c => { const cell = ws[XLSX.utils.encode_cell({ r, c })]; if (cell) cell.z = '#,##0' })
+      ;[5, 6].forEach(c => { const cell = ws[XLSX.utils.encode_cell({ r, c })]; if (cell) cell.z = '#,##0.00' })
+    }
+    ws['!autofilter'] = { ref: `A1:G${body.length + 1}` }
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Özet Rapor')
+    XLSX.writeFile(wb, `Ozet-Rapor_${from || 'baslangic'}_${to || 'bugun'}.xlsx`)
+  }
+
+  const chips = [['month', 'Bu ay'], ['lastmonth', 'Geçen ay'], ['year', 'Bu yıl'], ['all', 'Tümü']]
+  const th = { padding: '8px 12px', fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.5px', background: 'var(--surface2)', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' }
+
+  return (
+    <Modal title="Özet Rapor" subtitle={`${rows.length} sipariş`} onClose={onClose} width={920}
+      footer={<>
+        <button className="btn" onClick={onClose}>Kapat</button>
+        <button className="btn btn-primary" onClick={handleExcel}>📊 Excel'e Aktar</button>
+      </>}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+        {chips.map(([k, label]) => (
+          <button key={k} className={`chip ${kind === k ? 'active' : ''}`} onClick={() => pick(k)}>{label}</button>
+        ))}
+        <span style={{ fontSize: 11, color: 'var(--text3)', marginLeft: 8 }}>Sipariş tarihi:</span>
+        <input className="input input-sm" type="date" value={from} style={{ width: 140 }}
+          onChange={e => { setFrom(e.target.value); setKind('custom') }} />
+        <span style={{ color: 'var(--text3)' }}>–</span>
+        <input className="input input-sm" type="date" value={to} style={{ width: 140 }}
+          onChange={e => { setTo(e.target.value); setKind('custom') }} />
+      </div>
+
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style={{ ...th, textAlign: 'left' }}>Müşteri</th>
+              <th style={{ ...th, textAlign: 'left' }}>Sipariş</th>
+              <th style={{ ...th, textAlign: 'left' }}>Sipariş Tarihi</th>
+              <th style={{ ...th, textAlign: 'right' }}>Sipariş (m)</th>
+              <th style={{ ...th, textAlign: 'right' }}>Sevk (m)</th>
+              <th style={{ ...th, textAlign: 'right' }}>Tutar (TL)</th>
+              <th style={{ ...th, textAlign: 'right' }}>Kar (TL)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 && (
+              <tr><td colSpan={7} style={{ textAlign: 'center', color: 'var(--text3)', padding: 24 }}>Bu dönemde sipariş yok</td></tr>
+            )}
+            {rows.map(r => (
+              <tr key={r.id}>
+                <td style={{ fontWeight: 600 }}>{r.customer}</td>
+                <td className="mono">{r.code}</td>
+                <td>{fmtDate(r.date)}</td>
+                <td className="mono text-right">{fmtNum(r.ordered, 0)}</td>
+                <td className="mono text-right">{fmtNum(r.shipped, 0)}</td>
+                <td className="mono text-right">{fmtNum(r.revTL, 2)}</td>
+                <td className={`mono text-right ${r.profitTL < 0 ? 'c-red' : 'c-green'}`}>{fmtNum(r.profitTL, 2)}</td>
+              </tr>
+            ))}
+          </tbody>
+          {rows.length > 0 && (
+            <tfoot>
+              <tr style={{ background: 'var(--surface2)' }}>
+                <td colSpan={3} style={{ padding: '10px 12px', fontWeight: 800, borderTop: '2px solid var(--border2)' }}>TOPLAM</td>
+                <td className="mono text-right" style={{ padding: '10px 12px', borderTop: '2px solid var(--border2)' }}>{fmtNum(totals.ordered, 0)}</td>
+                <td className="mono text-right" style={{ padding: '10px 12px', borderTop: '2px solid var(--border2)' }}>{fmtNum(totals.shipped, 0)}</td>
+                <td className="mono text-right" style={{ padding: '10px 12px', borderTop: '2px solid var(--border2)' }}>{fmtNum(totals.revTL, 2)}</td>
+                <td className={`mono text-right ${totals.profitTL < 0 ? 'c-red' : 'c-green'}`} style={{ padding: '10px 12px', borderTop: '2px solid var(--border2)' }}>{fmtNum(totals.profitTL, 2)}</td>
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+    </Modal>
+  )
+}
+
 export default function Production() {
   const [orders, setOrders] = useState([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [open, setOpen] = useState({})
+  const [showSummary, setShowSummary] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -91,9 +236,14 @@ export default function Production() {
           <div className="topbar-title">Üretim / Sevk</div>
           <div className="topbar-sub">Tüm siparişler — bilgi ekranı</div>
         </div>
-        <button className="btn btn-primary" onClick={handleExcel} disabled={loading || orders.length === 0}>
-          📊 Excel Raporu
-        </button>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button className="btn" onClick={() => setShowSummary(true)} disabled={loading || orders.length === 0}>
+            📋 Özet Rapor
+          </button>
+          <button className="btn btn-primary" onClick={handleExcel} disabled={loading || orders.length === 0}>
+            📊 Excel Raporu
+          </button>
+        </div>
       </div>
 
       <div className="page-content">
@@ -213,6 +363,7 @@ export default function Production() {
           ))
         )}
       </div>
+      {showSummary && <SummaryModal orders={orders} onClose={() => setShowSummary(false)} />}
     </>
   )
 }
