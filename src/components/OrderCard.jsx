@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { fmtNum, fmtCur, fmtDate } from '../utils/format'
 import { effectiveSale, effectiveCost, orderedM, producedM, shippedM } from '../utils/calc'
-import { deleteOrder, closeOrder, deleteOrderItem } from '../services/orders'
+import { deleteOrder, closeOrder, deleteOrderItem, createOrderItem } from '../services/orders'
 import { toast } from '../App'
 import ProductionModal from './ProductionModal'
+import Modal from './Modal'
 
 function printProforma(order) {
   const items = order.order_items || []
@@ -198,9 +199,81 @@ function PriceCell({ eff }) {
   )
 }
 
+function AddItemModal({ order, onClose, onSaved }) {
+  const [rows, setRows] = useState([{ product_code: '', color: '', quantity_m: '', sale_price: '', currency: 'EUR' }])
+  const [saving, setSaving] = useState(false)
+
+  function upd(i, field, val) {
+    setRows(p => p.map((r, j) => j === i
+      ? { ...r, [field]: field === 'product_code' || field === 'color' ? val.toUpperCase() : val }
+      : r))
+  }
+  function addRow() {
+    setRows(p => [...p, { product_code: '', color: '', quantity_m: '', sale_price: '', currency: p[p.length - 1]?.currency || 'EUR' }])
+  }
+  function removeRow(i) { setRows(p => p.filter((_, j) => j !== i)) }
+
+  async function handleSave() {
+    const valid = rows.filter(r => r.product_code.trim())
+    if (valid.length === 0) { toast('En az bir ürün kodu girin', 'error'); return }
+    setSaving(true)
+    try {
+      for (const r of valid) {
+        await createOrderItem({
+          order_id: order.id,
+          product_code: r.product_code.trim(),
+          color: r.color.trim(),
+          quantity_m: Number(r.quantity_m) || 0,
+          sale_price: Number(r.sale_price) || 0,
+          currency: r.currency,
+          exchange_rate: 1,
+        })
+      }
+      toast(`${valid.length} kalem eklendi`, 'success')
+      onSaved()
+      onClose()
+    } catch (e) {
+      toast('Hata: ' + e.message, 'error')
+    }
+    setSaving(false)
+  }
+
+  return (
+    <Modal title="Kalem Ekle" subtitle={`${order.order_code} — ${order.customers?.name || ''}`} onClose={onClose} width={760}
+      footer={<>
+        <button className="btn" onClick={onClose}>İptal</button>
+        <button className="btn btn-primary" onClick={handleSave} disabled={saving}>{saving ? 'Kaydediliyor…' : 'Ekle'}</button>
+      </>}>
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead>
+            <tr>{['Ürün Kodu', 'Renk / Kod', 'Miktar (m)', 'Fiyat', 'Döviz', ''].map(h => (
+              <th key={h} style={{ padding: '7px 8px', textAlign: 'left', fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.4px', background: 'var(--surface2)', borderBottom: '1px solid var(--border)' }}>{h}</th>
+            ))}</tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={i}>
+                <td style={{ padding: '5px 4px' }}><input className="input input-sm" value={r.product_code} onChange={e => upd(i, 'product_code', e.target.value)} placeholder="PU-7821" style={{ minWidth: 100 }} /></td>
+                <td style={{ padding: '5px 4px' }}><input className="input input-sm" value={r.color} onChange={e => upd(i, 'color', e.target.value)} placeholder="LACİVERT" style={{ minWidth: 90 }} /></td>
+                <td style={{ padding: '5px 4px' }}><input className="input input-sm" type="number" value={r.quantity_m} onChange={e => upd(i, 'quantity_m', e.target.value)} placeholder="0" style={{ minWidth: 80, textAlign: 'right' }} /></td>
+                <td style={{ padding: '5px 4px' }}><input className="input input-sm" type="number" value={r.sale_price} onChange={e => upd(i, 'sale_price', e.target.value)} placeholder="0.00" style={{ minWidth: 80, textAlign: 'right' }} /></td>
+                <td style={{ padding: '5px 4px' }}><select className="input input-sm" value={r.currency} onChange={e => upd(i, 'currency', e.target.value)} style={{ minWidth: 70 }}><option>EUR</option><option>USD</option><option>TL</option></select></td>
+                <td style={{ padding: '5px 4px' }}>{rows.length > 1 && <button onClick={() => removeRow(i)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text3)', fontSize: 16, padding: '2px 6px' }}>×</button>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <button className="btn btn-sm" style={{ marginTop: 8 }} onClick={addRow}>+ Satır Ekle</button>
+    </Modal>
+  )
+}
+
 export default function OrderCard({ order, onRefresh }) {
   const [open, setOpen] = useState(false)
   const [modalItem, setModalItem] = useState(null)
+  const [showAdd, setShowAdd] = useState(false)
   const items = order.order_items || []
 
   async function handleClose() {
@@ -297,9 +370,17 @@ export default function OrderCard({ order, onRefresh }) {
                 </tbody>
               </table>
             </div>
+            <div style={{ padding: '10px 16px', borderTop: '1px solid var(--border)' }}>
+              <button className="btn btn-sm" onClick={() => setShowAdd(true)}
+                style={{ borderStyle: 'dashed' }}>+ Kalem Ekle</button>
+            </div>
           </div>
         )}
       </div>
+
+      {showAdd && (
+        <AddItemModal order={order} onClose={() => setShowAdd(false)} onSaved={onRefresh} />
+      )}
 
       {modalItem && (
         <ProductionModal
